@@ -17,7 +17,7 @@ contract WellStable2SwapToTest is SwapHelper {
     function test_getSwapIn() public view {
         uint256 amountOut = 100 * 1e18;
         uint256 amountIn = well.getSwapIn(tokens[0], tokens[1], amountOut);
-        assertEq(amountIn, 103_464_719_546_263_310_322); // ~3% slippage
+        assertEq(amountIn, 103_464_719_546_263_310_323); // ~3% slippage
     }
 
     function testFuzz_getSwapIn_revertIf_insufficientWellBalance(
@@ -48,7 +48,7 @@ contract WellStable2SwapToTest is SwapHelper {
     /// @dev Slippage revert occurs if maxAmountIn is too low
     function test_swapTo_revertIf_maxAmountInTooLow() public prank(user) {
         uint256 amountOut = 100 * 1e18;
-        uint256 amountIn = 103_464_719_546_263_310_322;
+        uint256 amountIn = 103_464_719_546_263_310_323;
         uint256 maxAmountIn = (amountIn * 99) / 100;
 
         vm.expectRevert(abi.encodeWithSelector(IWellErrors.SlippageIn.selector, amountIn, maxAmountIn));

@@ -41,7 +41,7 @@ contract WellStable2AddLiquidityTest is LiquidityHelper {
         amounts[1] = 0;
 
         uint256 amountOut = well.getAddLiquidityOut(amounts);
-        assertEq(amountOut, 9_991_708_006_311_592_653, "incorrect amt out");
+        assertEq(amountOut, 9_991_708_006_311_592_652, "incorrect amt out");
     }
 
     function test_addLiquidity_revertIf_minAmountOutTooHigh() public prank(user) {

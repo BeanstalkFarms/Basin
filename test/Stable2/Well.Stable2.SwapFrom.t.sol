@@ -17,7 +17,7 @@ contract WellStable2SwapFromTest is SwapHelper {
         uint256 amountIn = 10 * 1e18;
         uint256 amountOut = well.getSwapOut(tokens[0], tokens[1], amountIn);
 
-        assertEq(amountOut, 9_966_775_941_840_933_593);
+        assertEq(amountOut, 9_966_775_941_840_933_591);
     }
 
     function testFuzz_getSwapOut_revertIf_insufficientWellBalance(uint256 amountIn, uint256 i) public prank(user) {

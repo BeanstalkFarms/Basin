@@ -183,6 +183,7 @@ contract Stable2Test is WellFunctionHelper {
         reserves[0] = 100e18;
         reserves[1] = 100e6;
         assertEq(_function.calcRate(reserves, 1, 0, _data), 1e6);
-        assertEq(_function.calcRate(reserves, 0, 1, _data), 1e6);
+        // token 0 has 12 more decimals than token 1.
+        assertEq(_function.calcRate(reserves, 0, 1, _data), 1e18);
     }
 }
