@@ -26,7 +26,7 @@ contract WellStable2RemoveLiquidityOneTokenTest is TestHelper {
     /// @dev Assumes use of Stable2
     function test_getRemoveLiquidityOneTokenOut() public view {
         uint256 amountOut = well.getRemoveLiquidityOneTokenOut(500 * 1e18, tokens[0]);
-        assertEq(amountOut, 488_542_119_171_820_114_601, "incorrect tokenOut");
+        assertEq(amountOut, 488_542_119_171_820_114_600, "incorrect tokenOut");
     }
 
     /// @dev not enough tokens received for `lpAmountIn`.
@@ -47,7 +47,7 @@ contract WellStable2RemoveLiquidityOneTokenTest is TestHelper {
     /// @dev Base case
     function test_removeLiquidityOneToken() public prank(user) {
         uint256 lpAmountIn = 500 * 1e18;
-        uint256 minTokenAmountOut = 488_542_119_171_820_114_601;
+        uint256 minTokenAmountOut = 488_542_119_171_820_114_600;
         Balances memory prevUserBalance = getBalances(user, well);
 
         vm.expectEmit(true, true, true, true);

@@ -6,6 +6,7 @@ import {IBeanstalkWellFunction, IMultiFlowPumpWellFunction} from "src/interfaces
 import {ILookupTable} from "src/interfaces/ILookupTable.sol";
 import {ProportionalLPToken2} from "src/functions/ProportionalLPToken2.sol";
 import {IERC20} from "forge-std/interfaces/IERC20.sol";
+import {Math} from "oz/utils/math/Math.sol";
 
 /**
  * @author brean, deadmanwalking
@@ -22,6 +23,8 @@ import {IERC20} from "forge-std/interfaces/IERC20.sol";
  * @dev Limited to tokens with a maximum of 18 decimals.
  */
 contract Stable2 is ProportionalLPToken2, IBeanstalkWellFunction {
+    using Math for uint256;
+
     struct PriceData {
         uint256 targetPrice;
         uint256 currentPrice;
@@ -72,6 +75,15 @@ contract Stable2 is ProportionalLPToken2, IBeanstalkWellFunction {
      *
      * Converging solution:
      * D[j+1] = (4 * A * sum(b_i) - (D[j] ** 3) / (4 * prod(b_i))) / (4 * A - 1)
+     *
+     * @dev Returns the exact solution rounded down, in 18 decimals, for every pair of reserves that does not overflow.
+     *
+     * Newton's method starts at or above the solution (D <= sum(b_i)) and, as the invariant is convex in D, an exact
+     * step never goes below it. So D only falls until it reaches the solution, and the first step that does not lower
+     * D ends the search. Every division rounds towards a lower D, so the result cannot be above the solution.
+     *
+     * Far above the solution each step removes about a third of D, so the search cannot use up its 255 steps: it took
+     * at most 27 steps in tests up to an imbalance of 1e12:1, and 74 at 1e37:1, the most that does not overflow.
      */
     function calcLpTokenSupply(
         uint256[] memory reserves,
@@ -85,39 +97,36 @@ contract Stable2 is ProportionalLPToken2, IBeanstalkWellFunction {
         uint256 Ann = a * N * N;
 
         uint256 sumReserves = scaledReserves[0] + scaledReserves[1];
+        // If one reserve is 0, the divisions by `prodReserves` revert: only withdrawal will work. And that is good
+        uint256 prodReserves = scaledReserves[0] * scaledReserves[1] * N * N;
         lpTokenSupply = sumReserves;
         for (uint256 i = 0; i < 255; i++) {
-            bool stableOscillation;
-            uint256 dP = lpTokenSupply;
-            // If division by 0, this will be borked: only withdrawal will work. And that is good
-            dP = dP * lpTokenSupply / (scaledReserves[0] * N);
-            dP = dP * lpTokenSupply / (scaledReserves[1] * N);
-            uint256 prevReserves = lpTokenSupply;
-            lpTokenSupply = (Ann * sumReserves / A_PRECISION + (dP * N)) * lpTokenSupply
-                / (((Ann - A_PRECISION) * lpTokenSupply / A_PRECISION) + ((N + 1) * dP));
+            uint256 dP = (lpTokenSupply * lpTokenSupply).mulDiv(lpTokenSupply, prodReserves, Math.Rounding.Up);
+            uint256 nextSupply = (Ann * sumReserves / A_PRECISION + (dP * N)) * lpTokenSupply
+                / (Math.ceilDiv((Ann - A_PRECISION) * lpTokenSupply, A_PRECISION) + ((N + 1) * dP));
 
-            // Equality with the precision of 1
-            // If the difference between the current lpTokenSupply and the previous lpTokenSupply is 2,
-            // Check that the oscillation is stable, and if so, return the average between the two.
-            if (lpTokenSupply > prevReserves) {
-                if (lpTokenSupply - prevReserves == 2) {
-                    if (stableOscillation) {
-                        return lpTokenSupply - 1;
-                    }
-                    stableOscillation = true;
-                }
-                if (lpTokenSupply - prevReserves <= 1) return lpTokenSupply;
-            } else {
-                if (prevReserves - lpTokenSupply == 2) {
-                    if (stableOscillation) {
-                        return lpTokenSupply + 1;
-                    }
-                    stableOscillation = true;
-                }
-                if (prevReserves - lpTokenSupply <= 1) return lpTokenSupply;
+            if (nextSupply >= lpTokenSupply) {
+                // Rounding each step down can stop the search 1 below the solution rounded down.
+                if (_isAtMostInvariant(lpTokenSupply + 1, Ann, sumReserves, prodReserves)) ++lpTokenSupply;
+                return lpTokenSupply;
             }
+            lpTokenSupply = nextSupply;
         }
         revert("Non convergence: calcLpTokenSupply");
+    }
+
+    /**
+     * @dev Returns whether `lpTokenSupply` is at most the exact solution of the invariant, i.e. whether
+     * D**3 / (4 * prod(b_i)) + (4 * A - 1) * D <= 4 * A * sum(b_i).
+     */
+    function _isAtMostInvariant(
+        uint256 lpTokenSupply,
+        uint256 Ann,
+        uint256 sumReserves,
+        uint256 prodReserves
+    ) private pure returns (bool) {
+        return (lpTokenSupply * lpTokenSupply).mulDiv(lpTokenSupply * A_PRECISION, prodReserves, Math.Rounding.Up)
+            + (Ann - A_PRECISION) * lpTokenSupply <= Ann * sumReserves;
     }
 
     /**
@@ -126,8 +135,9 @@ contract Stable2 is ProportionalLPToken2, IBeanstalkWellFunction {
      * x_1**2 + x_1 * (sum' - (A*n**n - 1) * D / (A * n**n)) = D ** (n + 1) / (n ** (2 * n) * prod' * A)
      * x_1**2 + b*x_1 = c
      * x_1 = (x_1**2 + c) / (2*x_1 + b)
-     * @dev This function has a precision of +/- 1,
-     * which may round in favor of the well or the user.
+     * @dev Returns the exact solution rounded up to the precision of token `j`, so rounding always favors the Well:
+     * `calcLpTokenSupply` of the resulting reserves is at least `lpTokenSupply`, and the result is 0 only if
+     * `lpTokenSupply` is 0.
      */
     function calcReserve(
         uint256[] memory reserves,
@@ -138,32 +148,52 @@ contract Stable2 is ProportionalLPToken2, IBeanstalkWellFunction {
         uint256[] memory decimals = decodeWellData(data);
         uint256[] memory scaledReserves = getScaledReserves(reserves, decimals);
 
-        // avoid stack too deep errors.
-        (uint256 c, uint256 b) = getBandC(a * N * N, lpTokenSupply, j == 0 ? scaledReserves[1] : scaledReserves[0]);
-        reserve = lpTokenSupply;
-        uint256 prevReserve;
+        bool isExact;
+        (reserve, isExact) = _solveReserve(lpTokenSupply, j == 0 ? scaledReserves[1] : scaledReserves[0]);
+        if (!isExact) ++reserve;
+        // scale reserve down to original precision
+        return Math.ceilDiv(reserve, 10 ** (18 - decimals[j]));
+    }
+
+    /**
+     * @dev Returns the reserve that, with `otherReserve`, gives `lpTokenSupply`, rounded down, and whether that is
+     * the exact solution. All values have 18 decimals.
+     *
+     * `b` and `c` (see {calcReserve}) are multiplied by Ann, which leaves a single division, in `c`, rounded up.
+     * The search starts at or above the solution and, as the equation is convex, only falls until it reaches it. The
+     * first step that does not lower the reserve ends the search.
+     */
+    function _solveReserve(
+        uint256 lpTokenSupply,
+        uint256 otherReserve
+    ) private view returns (uint256 reserve, bool isExact) {
+        uint256 Ann = a * N * N;
+        uint256 c = (lpTokenSupply * lpTokenSupply).mulDiv(
+            lpTokenSupply * A_PRECISION, otherReserve * N * N, Math.Rounding.Up
+        );
+        // b = bPos - bNeg
+        uint256 bPos = Ann * otherReserve + A_PRECISION * lpTokenSupply;
+        uint256 bNeg = Ann * lpTokenSupply;
+
+        // The solution is at most sqrt(c) - min(b, 0).
+        reserve = (c / Ann).sqrt() + 1;
+        if (bNeg > bPos) reserve += Math.ceilDiv(bNeg - bPos, Ann);
 
         for (uint256 i; i < 255; ++i) {
-            prevReserve = reserve;
-            reserve = _calcReserve(reserve, b, c, lpTokenSupply);
-            // Equality with the precision of 1
-            // scale reserve down to original precision
-            if (reserve > prevReserve) {
-                if (reserve - prevReserve <= 1) {
-                    return reserve / (10 ** (18 - decimals[j]));
-                }
-            } else {
-                if (prevReserve - reserve <= 1) {
-                    return reserve / (10 ** (18 - decimals[j]));
-                }
+            uint256 nextReserve = (Ann * reserve * reserve + c) / (2 * Ann * reserve + bPos - bNeg);
+            if (nextReserve >= reserve) {
+                return (reserve, reserve * (Ann * reserve + bPos) >= c + reserve * bNeg);
             }
+            reserve = nextReserve;
         }
         revert("Non convergence: calcReserve");
     }
 
     /**
      * @inheritdoc IMultiFlowPumpWellFunction
-     * @dev Returns a rate with  decimal precision.
+     * @dev Returns a rate with 6 decimal precision, in the decimals of the tokens: if token `i` has more decimals
+     * than token `j`, the rate is multiplied by the difference. `calcRate` and `ratioPrecision` can so be used as the
+     * ratios of {calcReserveAtRatioSwap}, which takes ratios in the decimals of the tokens.
      * Requires a minimum scaled reserves of 1e12.
      * 6 decimals was chosen as higher decimals would require a higher minimum scaled reserve,
      * which is prohibtive for large value tokens.
@@ -180,7 +210,7 @@ contract Stable2 is ProportionalLPToken2, IBeanstalkWellFunction {
         // calc lp token supply (note: `scaledReserves` is scaled up, and does not require bytes).
         uint256 lpTokenSupply = calcLpTokenSupply(scaledReserves, abi.encode(18, 18));
 
-        rate = _calcRate(scaledReserves, i, j, lpTokenSupply);
+        rate = _calcRate(scaledReserves, i, j, lpTokenSupply) * _extraDecimals(decimals, i);
     }
 
     /**
@@ -236,7 +266,7 @@ contract Stable2 is ProportionalLPToken2, IBeanstalkWellFunction {
             scaledReserves[j] = updateReserve(pd, scaledReserves[j]);
 
             // calculate scaledReserve[i]:
-            scaledReserves[i] = calcReserve(scaledReserves, i, lpTokenSupply, abi.encode(18, 18));
+            (scaledReserves[i],) = _solveReserve(lpTokenSupply, scaledReserves[j]);
             // calculate new price from reserves:
             pd.newPrice = _calcRate(scaledReserves, i, j, lpTokenSupply);
 
@@ -382,7 +412,7 @@ contract Stable2 is ProportionalLPToken2, IBeanstalkWellFunction {
     }
 
     function version() external pure returns (string memory) {
-        return "1.1.0";
+        return "1.2.0";
     }
 
     /**
@@ -394,22 +424,26 @@ contract Stable2 is ProportionalLPToken2, IBeanstalkWellFunction {
         uint256 j,
         uint256 lpTokenSupply
     ) internal view returns (uint256 rate) {
-        // add 1e6 to reserves:
-        uint256[] memory _reserves = new uint256[](2);
-        _reserves[i] = reserves[i];
-        _reserves[j] = reserves[j] + PRICE_PRECISION;
-
-        // calculate rate:
-        rate = _reserves[i] - calcReserve(_reserves, i, lpTokenSupply, abi.encode(18, 18));
+        // add 1e6 to reserves, and calculate rate. The solution is rounded down, as a rate is not paid out.
+        (uint256 reserve,) = _solveReserve(lpTokenSupply, reserves[j] + PRICE_PRECISION);
+        rate = reserves[i] - reserve;
     }
 
     /**
      * @inheritdoc IMultiFlowPumpWellFunction
      * @notice Returns the precision of the ratio at which the pump will cap the reserve at.
-     * @dev {Stable2.calcRate} returns the rate with PRICE_PRECISION, independent of data or index.
+     * @dev PRICE_PRECISION, in the decimals of the tokens as in {calcRate}. It is PRICE_PRECISION if both tokens have
+     * the same decimals.
      */
-    function ratioPrecision(uint256, bytes calldata) external pure returns (uint256 precision) {
-        return PRICE_PRECISION;
+    function ratioPrecision(uint256 j, bytes calldata data) external view returns (uint256 precision) {
+        return PRICE_PRECISION * _extraDecimals(decodeWellData(data), j);
+    }
+
+    /**
+     * @dev Returns 10 to the number of decimals that token `i` has more than the other token.
+     */
+    function _extraDecimals(uint256[] memory decimals, uint256 i) private pure returns (uint256) {
+        return 10 ** (decimals[i] - Math.min(decimals[0], decimals[1]));
     }
 
     /**
@@ -423,24 +457,6 @@ contract Stable2 is ProportionalLPToken2, IBeanstalkWellFunction {
         scaledReserves = new uint256[](2);
         scaledReserves[0] = reserves[0] * 10 ** (18 - decimals[0]);
         scaledReserves[1] = reserves[1] * 10 ** (18 - decimals[1]);
-    }
-
-    function _calcReserve(
-        uint256 reserve,
-        uint256 b,
-        uint256 c,
-        uint256 lpTokenSupply
-    ) private pure returns (uint256) {
-        return (reserve * reserve + c) / (reserve * 2 + b - lpTokenSupply);
-    }
-
-    function getBandC(
-        uint256 Ann,
-        uint256 lpTokenSupply,
-        uint256 reserves
-    ) private pure returns (uint256 c, uint256 b) {
-        c = lpTokenSupply * lpTokenSupply / (reserves * N) * lpTokenSupply * A_PRECISION / (Ann * N);
-        b = reserves + (lpTokenSupply * A_PRECISION / Ann);
     }
 
     /**

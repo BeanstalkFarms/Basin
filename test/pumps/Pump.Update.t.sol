@@ -353,7 +353,9 @@ contract PumpUpdateTest is TestHelper, MultiFlowPump {
     }
 
     /**
-     * @notice test the internal `_capRates` function, and verify the reserves return 0.
+     * @notice test the internal `_capRates` function when the Well Function cannot calculate a rate
+     * (ConstantProduct2 divides by a reserve of 0): it reports the failure and returns a copy of the last reserves.
+     * It used to treat the failed rate as infinite and return the current reserves uncapped.
      */
     function test_internal_capRates() public view {
         uint256[] memory lastReserves = new uint256[](2);
@@ -368,15 +370,38 @@ contract PumpUpdateTest is TestHelper, MultiFlowPump {
         });
         IMultiFlowPumpWellFunction mfpWf = IMultiFlowPumpWellFunction(wellFunction.target);
 
-        uint256[] memory cappedReserves = _capRates(lastReserves, reserves, 0, capReservesParameters, mfpWf, data);
+        // The rate of the last reserves [0, 0] cannot be calculated.
+        (bool success, uint256[] memory cappedReserves) =
+            _capRates(lastReserves, reserves, 0, capReservesParameters, mfpWf, data);
+        assertFalse(success);
         assertEq(cappedReserves.length, 2);
         assertEq(cappedReserves[0], 0);
         assertEq(cappedReserves[1], 0);
+
+        // The rate of the last reserves [1e6, 0] cannot be calculated: the current reserves are not returned.
+        lastReserves[0] = 1e6;
+        reserves[0] = 5e6;
+        reserves[1] = 7e6;
+        (success, cappedReserves) = _capRates(lastReserves, reserves, 0, capReservesParameters, mfpWf, data);
+        assertFalse(success);
+        assertEq(cappedReserves.length, 2);
+        assertEq(cappedReserves[0], 1e6);
+        assertEq(cappedReserves[1], 0);
+
+        // The rate of the current reserves [0, 5e6] cannot be calculated: the last reserves are returned.
+        lastReserves[1] = 2e6;
+        reserves[0] = 0;
+        reserves[1] = 5e6;
+        (success, cappedReserves) = _capRates(lastReserves, reserves, 0, capReservesParameters, mfpWf, data);
+        assertFalse(success);
+        assertEq(cappedReserves[0], 1e6);
+        assertEq(cappedReserves[1], 2e6);
     }
 
     /**
-     * @notice test the internal `_capLpTokenSupply` function, and verify the reserves return 0 when
-     * 'tryCalcLpTokenSupply` fails.
+     * @notice test the internal `_capLpTokenSupply` function when the Well Function cannot calculate the reserves
+     * at the capped LP token supply (`calcLPTokenUnderlying` divides by an LP token supply of 0): it reports the
+     * failure and returns a copy of the last reserves. It used to return reserves of 0, which reset the Pump.
      */
     function test_internal_capLpTokenSupply() public view {
         uint256[] memory lastReserves = new uint256[](2);
@@ -393,10 +418,11 @@ contract PumpUpdateTest is TestHelper, MultiFlowPump {
         });
         IMultiFlowPumpWellFunction mfpWf = IMultiFlowPumpWellFunction(wellFunction.target);
 
-        uint256[] memory cappedReserves =
+        (bool success, uint256[] memory cappedReserves) =
             _capLpTokenSupply(lastReserves, reserves, 0, capReservesParameters, mfpWf, data, true);
+        assertFalse(success);
         assertEq(cappedReserves.length, 2);
-        assertEq(cappedReserves[0], 0);
-        assertEq(cappedReserves[1], 0);
+        assertEq(cappedReserves[0], 1e6);
+        assertEq(cappedReserves[1], 1e6);
     }
 }
