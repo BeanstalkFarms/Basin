@@ -58,20 +58,18 @@ contract LookupTableTest is TestHelper {
         pd = lookupTable.getRatiosFromPriceSwap(currentPrice);
     }
 
-    function testFail_getRatiosFromPriceSwapExtremeLow() public {
+    function test_revert_getRatiosFromPriceSwapExtremeLow() public {
         // pick an out of bounds value (P<0.01)
         uint256 currentPrice = 0.0001e6;
-        pd = lookupTable.getRatiosFromPriceSwap(currentPrice);
-        // assert no revert
-        assert(pd.highPrice > pd.lowPrice);
+        vm.expectRevert("LUT: Invalid price");
+        lookupTable.getRatiosFromPriceSwap(currentPrice);
     }
 
-    function testFail_getRatiosFromPriceSwapExtremeHigh() public {
+    function test_revert_getRatiosFromPriceSwapExtremeHigh() public {
         // pick an out of bounds value (P>10)
         uint256 currentPrice = 100e6;
-        pd = lookupTable.getRatiosFromPriceSwap(currentPrice);
-        // assert no revert
-        assert(pd.highPrice > pd.lowPrice);
+        vm.expectRevert("LUT: Invalid price");
+        lookupTable.getRatiosFromPriceSwap(currentPrice);
     }
 
     //////////////// getRatiosFromPriceLiquidity ////////////////
@@ -117,16 +115,18 @@ contract LookupTableTest is TestHelper {
         assert(pd.highPrice > pd.lowPrice);
     }
 
-    function testFail_getRatiosFromPriceLiquidityExtremeLow() public {
+    function test_revert_getRatiosFromPriceLiquidityExtremeLow() public {
         // pick an out of bounds value (P<0.01)
         uint256 currentPrice = 0.00001e6;
-        pd = lookupTable.getRatiosFromPriceLiquidity(currentPrice);
+        vm.expectRevert("LUT: Invalid price");
+        lookupTable.getRatiosFromPriceLiquidity(currentPrice);
     }
 
-    function testFail_getRatiosFromPriceLiquidityExtremeHigh() public {
+    function test_revert_getRatiosFromPriceLiquidityExtremeHigh() public {
         // pick an out of bounds value (P>10)
         uint256 currentPrice = 100e6;
-        pd = lookupTable.getRatiosFromPriceLiquidity(currentPrice);
+        vm.expectRevert("LUT: Invalid price");
+        lookupTable.getRatiosFromPriceLiquidity(currentPrice);
     }
 
     ////////////////// Price Range Tests //////////////////
