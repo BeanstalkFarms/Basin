@@ -10,6 +10,7 @@ remappings = [
 ]
 block_number = 16826654
 block_timestamp = 1678803642
+allow_internal_expect_revert = true
 
 [rpc_endpoints]
 mainnet = "${MAINNET_RPC_URL}"
