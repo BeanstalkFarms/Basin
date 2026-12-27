@@ -188,6 +188,12 @@ contract CapBalanceTest is TestHelper, MultiFlowPump {
             [uint256(935_068_122_923_189_688_180_993_425_409), 944_816_668_711_320_003_773_400_140_733],
             3
         );
+        // Small last reserves: the LP token supply of the last reserves only has 13 digits.
+        testFuzz_capReserve_xBlock(
+            [uint256(1_132_044), 1_313_542],
+            [uint256(463_803_656_634_070_711_421_075), 999_999_999_999_999_999_631_435],
+            825
+        );
     }
 
     function testFuzz_capReserve_xBlock(
@@ -242,6 +248,8 @@ contract CapBalanceTest is TestHelper, MultiFlowPump {
         uint256 precision = numDigits(cappedReserves[0]).min(numDigits(cappedReserves[1])).min(numDigits(reserves[0]))
             .min(numDigits(reserves[1])).min(numDigits(lpTokenSupplyCapped.sqrt()));
         precision = precision.min(ratioDigits);
+        // The cap is a multiple of the LP token supply of the last reserves, which is rounded down to an integer.
+        precision = precision.min(numDigits(wf.calcLpTokenSupply(lastReserves, new bytes(0))));
         if (precision >= 1) precision = precision - 1;
         console.log("Digit precision: %s", precision);
 
