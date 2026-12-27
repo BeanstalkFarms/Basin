@@ -61,7 +61,9 @@ contract Invariants is LiquidityHelper {
         // Future TODO: fix for precision 0
         if (precision == 0) return;
 
-        assertApproxEqRelN(well.totalSupply(), functionCalc, precision);
+        // Each proportional removal can move the LP supply by up to 1 more unit, see {Handler.s_proportionalRemovals}
+        uint256 maxDelta = 1 + s_handler.s_proportionalRemovals();
+        assertApproxEqRelN(well.totalSupply(), functionCalc, maxDelta, precision);
         assertLe(well.totalSupply(), functionCalc);
     }
 
@@ -78,8 +80,10 @@ contract Invariants is LiquidityHelper {
         // Future TODO: fix for precision 0
         if (precision == 0) return;
 
-        assertApproxEqRelN(reserves[0], reserve0, 2, precision);
-        assertApproxEqRelN(reserves[1], reserve1, 2, precision);
+        // Each proportional removal can leave up to 1 more unit of both tokens, see {Handler.s_proportionalRemovals}
+        uint256 maxDelta = 2 + 2 * s_handler.s_proportionalRemovals();
+        assertApproxEqRelN(reserves[0], reserve0, maxDelta, precision);
+        assertApproxEqRelN(reserves[1], reserve1, maxDelta, precision);
     }
 
     /// @dev The token0 balance of the well should be greater than or equal to the reserve0

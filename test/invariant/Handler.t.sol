@@ -33,6 +33,11 @@ contract Handler is Test {
     /// @dev Mapping to track the approvals from approvedBy addresses to approvedTo addresses
     mapping(address => EnumerableSet.AddressSet) internal s_approvedTo;
 
+    /// @dev The number of `removeLiquidity` calls since the Well Function last calculated the reserves or the LP supply.
+    /// `removeLiquidity` pays out both reserves in proportion and rounds each payout down, so every call can leave up to
+    /// 1 unit of each token in the Well. The other actions calculate a reserve or the LP supply again, which clears it.
+    uint256 public s_proportionalRemovals;
+
     // OUTPUT VARS - used to print a summary of calls and reverts during certain actions
 
     /// @dev The number of calls to `swapTo`
@@ -93,6 +98,7 @@ contract Handler is Test {
         s_well.swapFrom(
             mockTokens[tokenInIndex], mockTokens[tokenOutIndex], amountIn, minAmountOut, msgSender, block.timestamp
         );
+        s_proportionalRemovals = 0;
         vm.stopPrank();
         printWellTokenValues();
     }
@@ -122,6 +128,7 @@ contract Handler is Test {
         s_well.swapFromFeeOnTransfer(
             mockTokens[tokenInIndex], mockTokens[tokenOutIndex], amountIn, minAmountOut, msgSender, block.timestamp
         );
+        s_proportionalRemovals = 0;
         vm.stopPrank();
         printWellTokenValues();
     }
@@ -154,6 +161,7 @@ contract Handler is Test {
             s_well.swapTo(
                 mockTokens[tokenInIndex], mockTokens[tokenOutIndex], amountIn, amountOut, msgSender, block.timestamp
             );
+            s_proportionalRemovals = 0;
         } catch {
             s_swapToFails++;
         }
@@ -179,6 +187,7 @@ contract Handler is Test {
                     s_shiftCalls++;
                     try s_well.shift(mockTokens[i], amountOut, msgSender) {
                         console.log("shifted");
+                        s_proportionalRemovals = 0;
                     } catch {
                         s_shiftFails++;
                     }
@@ -220,6 +229,7 @@ contract Handler is Test {
         // add liquidity
         uint256 minLpAmountOut = s_well.getAddLiquidityOut(tokenAmountsIn);
         uint256 lpAmountOut = s_well.addLiquidity(tokenAmountsIn, minLpAmountOut, msgSender, block.timestamp);
+        s_proportionalRemovals = 0;
         assertGe(lpAmountOut, minLpAmountOut);
         // add the LP to the set
         s_LPs.add(msgSender);
@@ -256,6 +266,7 @@ contract Handler is Test {
         uint256 minLpAmountOut = s_well.getAddLiquidityOut(tokenAmountsIn);
         uint256 lpAmountOut =
             s_well.addLiquidityFeeOnTransfer(tokenAmountsIn, minLpAmountOut, msgSender, block.timestamp);
+        s_proportionalRemovals = 0;
         assertGe(lpAmountOut, minLpAmountOut);
 
         // add the LP to the set
@@ -281,6 +292,7 @@ contract Handler is Test {
         uint256[] memory minTokenAmountsOut = s_well.getRemoveLiquidityOut(lpAmountIn);
         uint256[] memory tokenAmountsOut =
             s_well.removeLiquidity(lpAmountIn, minTokenAmountsOut, msgSender, block.timestamp);
+        s_proportionalRemovals++;
 
         assertGe(tokenAmountsOut[0], minTokenAmountsOut[0]);
         assertGe(tokenAmountsOut[1], minTokenAmountsOut[1]);
@@ -313,6 +325,7 @@ contract Handler is Test {
         // remove liquidity
         try s_well.getRemoveLiquidityOneTokenOut(lpAmountIn, token) returns (uint256 minTokenAmountOut) {
             s_well.removeLiquidityOneToken(lpAmountIn, token, minTokenAmountOut, msgSender, block.timestamp);
+            s_proportionalRemovals = 0;
             // remove the LP from the set if they have no more LP
             if (s_well.balanceOf(msgSender) == 0) {
                 s_LPs.remove(msgSender);
@@ -345,8 +358,9 @@ contract Handler is Test {
 
         // remove liquidity
         try s_well.getRemoveLiquidityImbalancedIn(tokenAmountsOut) returns (uint256 lpAmountIn) {
-            try s_well.removeLiquidityImbalanced(lpAmountIn, tokenAmountsOut, msgSender, block.timestamp) {}
-            catch {
+            try s_well.removeLiquidityImbalanced(lpAmountIn, tokenAmountsOut, msgSender, block.timestamp) {
+                s_proportionalRemovals = 0;
+            } catch {
                 s_removeLiquidityImbalancedFails++;
             }
         } catch {
@@ -365,6 +379,7 @@ contract Handler is Test {
         console.log("----------------------------------");
         console.log("Sync");
         s_well.sync(address(this), 0);
+        s_proportionalRemovals = 0;
         printWellTokenValues();
     }
 

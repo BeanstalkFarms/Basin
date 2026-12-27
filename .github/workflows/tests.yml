@@ -4,7 +4,6 @@ on: [push, pull_request]
 
 env:
   FOUNDRY_PROFILE: ci
-  MAINNET_RPC_URL: ${{ secrets.MAINNET_RPC_URL }}
 
 jobs:
   tests:
@@ -27,6 +26,23 @@ jobs:
         uses: foundry-rs/foundry-toolchain@v1
         with:
           version: stable
+
+      # The gas comparisons fork Ethereum at an old block. Take the first endpoint that serves it: the repository
+      # secret, if there is a working one, or a public endpoint. Pull requests from forks never see the secret.
+      - name: Choose an Ethereum endpoint
+        env:
+          SECRET_RPC_URL: ${{ secrets.MAINNET_RPC_URL }}
+        run: |
+          for url in "$SECRET_RPC_URL" https://gateway.tenderly.co/public/mainnet https://eth.drpc.org; do
+            if [ -n "$url" ] && curl -s -m 20 -H 'content-type: application/json' "$url" \
+              -d '{"jsonrpc":"2.0","id":1,"method":"eth_getBalance","params":["0x0000000000000000000000000000000000000000","0xfd0630"]}' \
+              | grep -q '"result"'; then
+              echo "MAINNET_RPC_URL=$url" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "No Ethereum endpoint answers" >&2
+          exit 1
 
       - name: Check contract sizes
         run: forge build --sizes
